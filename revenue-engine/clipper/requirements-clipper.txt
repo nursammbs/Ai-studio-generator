@@ -1,2 +1,6 @@
 streamlit>=1.39,<2.0
 faster-whisper>=1.1,<2.0
+# Pinned: a fresh install pulls PyAV 19, which breaks faster-whisper's
+# decode_audio (av.open() got an unexpected keyword argument
+# 'metadata_errors'). 12.3.0 is the newest version verified working here.
+av==12.3.0

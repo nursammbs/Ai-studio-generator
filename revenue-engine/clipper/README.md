@@ -14,6 +14,15 @@ Local-first software for turning authorized long-form video into reviewed vertic
 - Optionally rerank suggestions with a local sentence-embedding model for semantic editorial intent matching (`pip install -r requirements-ai.txt`).
 - Review and trim candidate boundaries in the table.
 - Correct transcript text while preserving existing word times where alignment permits.
+- Transcription mishearings that recur for a recording (for example
+  faster-whisper hearing "Si Stick" as "Sistik") are corrected at the word
+  level by a configurable glossary (`glossary.py`, overridable with a
+  `glossary.json` next to it); word timestamps are preserved. The word
+  error rate is measured on the raw transcription, before this correction.
+- Captions default to a high position (MarginV 60 in style units, about
+  400 real px at 1080x1920) so they stay clear of text the source video
+  itself burns in near the bottom; choose Lower / Middle / Higher in the
+  sidebar to move them.
 - Choose caption size, caption position, center-crop, fit or an OpenCV face-focused crop; add optional fade-in/fade-out transitions.
 - Optionally identify speakers locally with pyannote and label caption phrases by speaker.
 - Render H.264/AAC 1080×1920 MP4, group word timestamps into readable caption phrases, and validate each result with ffprobe.

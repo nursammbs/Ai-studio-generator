@@ -1,11 +1,14 @@
+import inspect
 import tempfile
 import unittest
 from pathlib import Path
 
 from core import (
+    Candidate,
     Word,
     _srt_time,
     load_transcript,
+    render_clip,
     save_transcript,
     suggest_candidates,
     write_srt,
@@ -183,6 +186,28 @@ class ClipperCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = save_transcript(words, Path(folder) / "transcript.json")
             self.assertEqual(load_transcript(path), words)
+
+    def test_caption_margin_default_clears_baked_in_bottom_text(self):
+        # Default MarginV 60 in SRT->ASS style units is ~400 real px at
+        # 1080x1920 (ffmpeg converts SRT with PlayResY=288, so one unit
+        # scales by 1920/288 = 6.67). That clears the source's own
+        # baked-in bottom text (verified visually on the Si Stick source);
+        # a literal 400 here would push captions off the top of the frame.
+        self.assertEqual(
+            inspect.signature(render_clip).parameters["caption_margin_v"].default,
+            60,
+        )
+
+    def test_caption_margin_outside_supported_range_is_rejected(self):
+        candidate = Candidate(0.0, 5.0, "A test.", 50.0, [])
+        for margin in (0, 101):
+            with self.subTest(margin=margin), self.assertRaisesRegex(
+                ValueError, "outside the supported range"
+            ):
+                render_clip(
+                    "missing.mp4", candidate, "missing.srt", "out.mp4",
+                    caption_margin_v=margin,
+                )
 
 
 if __name__ == "__main__":

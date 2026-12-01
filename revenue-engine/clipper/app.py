@@ -28,6 +28,7 @@ from core import (
     write_srt,
 )
 from jobs import JobStore
+from glossary import apply_glossary
 from semantic_selection import suggest_semantic_candidates
 from diarization import attach_speakers, diarize_audio
 from media_analysis import detect_scenes, detect_silence, enrich_candidates_with_scenes, create_silence_trimmed_copy
@@ -145,8 +146,8 @@ def run_analysis(
     else:
         job.pop("diarization_model", None)
 
-    transcript_file = save_transcript(words, directory / "transcript.json")
-    job["transcript_path"] = str(transcript_file)
+    # Word error rate is measured on the raw transcription, before glossary
+    # correction, so it keeps measuring model quality rather than the fix-up.
     reference_path = job.get("reference_transcript_path")
     if reference_path and Path(reference_path).is_file():
         reference_text = Path(reference_path).read_text(encoding="utf-8-sig")
@@ -155,6 +156,13 @@ def run_analysis(
         )
     else:
         job["metrics"].pop("transcript_wer", None)
+
+    # Fix consistent faster-whisper mishearings (e.g. "Sistik" -> "Si Stick")
+    # at the word level; timestamps and speakers are preserved.
+    words = apply_glossary(words)
+
+    transcript_file = save_transcript(words, directory / "transcript.json")
+    job["transcript_path"] = str(transcript_file)
     job["stage"] = "media_intelligence"
     STORE.save(job)
     scene_result = detect_scenes(source) if enable_scene_detection else {"available": False, "scenes": [], "message": "Disabled by user."}
@@ -362,7 +370,10 @@ with st.sidebar:
     max_clips = st.slider("Maximum suggestions", 3, 20, 10)
     caption_font_size = st.slider("Caption size", 10, 22, 14)
     caption_position = st.selectbox("Caption position", ["Lower", "Middle", "Higher"], index=0)
-    caption_margin_v = {"Lower": 16, "Middle": 28, "Higher": 40}[caption_position]
+    # libass style units, not output pixels (see core.render_clip): at
+    # 1080x1920 one unit is ~6.67 real px, so "Lower" (60) is ~400 real px
+    # of clearance above text the source burns in near the bottom edge.
+    caption_margin_v = {"Lower": 60, "Middle": 80, "Higher": 100}[caption_position]
     framing_label = st.selectbox(
         "Vertical framing", ["Center crop", "Fit with black bars", "Subject-focused crop (OpenCV)"], index=0,
     )
