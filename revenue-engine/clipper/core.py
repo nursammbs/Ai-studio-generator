@@ -473,7 +473,7 @@ def validate_rendered_clip(path: str | Path, expected_duration: float | None = N
 def render_clip(
     video_path: str | Path, candidate: Candidate, subtitle_path: str | Path,
     output_path: str | Path, width: int = 1080, height: int = 1920,
-    caption_font_size: int = 14, caption_margin_v: int = 24,
+    caption_font_size: int = 14, caption_margin_v: int = 60,
     framing: str = "center_crop", transition: str = "none",
     subject_center: tuple[float, float] | None = None,
 ) -> Path:
@@ -481,7 +481,13 @@ def render_clip(
         raise ValueError("Output dimensions must be positive")
     if candidate.start < 0 or candidate.end <= candidate.start:
         raise ValueError("Clip start/end range is invalid")
-    if not 8 <= caption_font_size <= 32 or not 8 <= caption_margin_v <= 60:
+    # MarginV here is a libass style unit, NOT output pixels. ffmpeg
+    # converts the SRT input to ASS with PlayResY=288, so at 1080x1920
+    # output one unit is scaled by 1920/288 = 6.67 real px. The proven
+    # position (verified visually on the Si Stick source, whose own
+    # baked-in text sits at y~1560+) is 60 units ~= 400 real px of
+    # clearance; 400 units would push captions off the top of the frame.
+    if not 8 <= caption_font_size <= 32 or not 8 <= caption_margin_v <= 100:
         raise ValueError("Caption size or position is outside the supported range")
     if framing not in {"center_crop", "fit", "subject_focus"}:
         raise ValueError("Framing must be center_crop, fit or subject_focus")
