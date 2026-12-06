@@ -13,6 +13,7 @@ from core import (
     suggest_candidates,
     write_srt,
 )
+from glossary import apply_glossary
 
 
 class ClipperCoreTests(unittest.TestCase):
@@ -51,6 +52,67 @@ class ClipperCoreTests(unittest.TestCase):
         self.assertTrue(all(not item.text.startswith("And ") for item in result))
 
     def test_candidate_limit_zero_returns_no_results(self):
+        self.assertEqual(suggest_candidates([], min_duration=1, max_duration=2, max_candidates=0), [])
+
+    def test_opening_hook_survives_when_later_window_scores_higher(self):
+        # RoAutomation clip #1 regression: the full-range window starting
+        # at 0.00 scored 58.3 vs 59.5 for the window starting at 9.18
+        # (short hook sentences sit further from the 145 wpm pace target),
+        # so the 40% overlap dedup dropped the opening hook ("There are
+        # dozens of AI Roblox platforms..."). The opening must survive.
+        sentences = [
+            "There are dozens of AI Roblox platforms out there, but you spend most of your day babysitting prompts.",
+            "They get you a basic game, and then they're done.",
+            "Everything after that is still on you.",
+            "So what is RoAutomation?",
+            "Our agents build your whole game, then everything after it, and they keep working while you're away.",
+            "On its own, a chat AI isn't trained on Roblox, but our agents are, on a 300,000-word playbook built with one of Roblox's top developers.",
+            "Our 15 specialists are built for this.",
+            "6,000 assets and growing models and effects built in Blender, thumbnails and TikTok promos, updates and live-ops, and you control it from your phone.",
+            "A whole Roblox game studio run by AI agents.",
+        ]
+        words = []
+        cursor = 0.0
+        for index, sentence in enumerate(sentences):
+            step = 0.328 if index < 2 else 0.405
+            for token in sentence.split():
+                words.append(Word(token, cursor, cursor + step))
+                cursor += step
+        result = suggest_candidates(words)
+        self.assertTrue(any(item.start == 0.0 for item in result))
+        opening = [item for item in result if item.start == 0.0][0]
+        self.assertTrue(opening.text.startswith("There are dozens"))
+        # Opting out restores the old behaviour: the hook is dropped.
+        without = suggest_candidates(words, preserve_opening=False)
+        self.assertFalse(any(item.start == 0.0 for item in without))
+
+    def test_opening_hook_kept_when_candidate_list_is_full(self):
+        # Same RoAutomation shape as above, but only one slot: the
+        # higher-scoring later window fills it first, so the guarantee has
+        # to swap it out for the opening candidate.
+        words = []
+        cursor = 0.0
+        for index, sentence in enumerate([
+            "There are dozens of AI Roblox platforms out there, but you spend most of your day babysitting prompts.",
+            "They get you a basic game, and then they're done.",
+            "Everything after that is still on you.",
+            "So what is RoAutomation?",
+            "Our agents build your whole game, then everything after it, and they keep working while you're away.",
+            "On its own, a chat AI isn't trained on Roblox, but our agents are, on a 300,000-word playbook built with one of Roblox's top developers.",
+            "Our 15 specialists are built for this.",
+            "6,000 assets and growing models and effects built in Blender, thumbnails and TikTok promos, updates and live-ops, and you control it from your phone.",
+            "A whole Roblox game studio run by AI agents.",
+        ]):
+            step = 0.328 if index < 2 else 0.405
+            for token in sentence.split():
+                words.append(Word(token, cursor, cursor + step))
+                cursor += step
+        result = suggest_candidates(words, max_candidates=1)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].start, 0.0)
+        without = suggest_candidates(words, max_candidates=1, preserve_opening=False)
+        self.assertEqual(len(without), 1)
+        self.assertNotEqual(without[0].start, 0.0)
         self.assertEqual(suggest_candidates([], min_duration=1, max_duration=2, max_candidates=0), [])
 
     def test_unsorted_transcript_is_rejected(self):
@@ -172,6 +234,73 @@ class ClipperCoreTests(unittest.TestCase):
             content = target.read_text(encoding="utf-8")
         self.assertIn("Gold will be sitting 22,000 miles.", " ".join(content.split()))
         self.assertNotIn("22 ,000", content)
+
+    def test_srt_joins_hyphenated_fragments_and_numbers(self):
+        # RoAutomation clip #1 regression: faster-whisper splits numbers
+        # and hyphenated compounds into word tokens ("300 ,000 -word",
+        # "live -ops") and the SRT path only normalized spaces before
+        # punctuation, leaving "300,000 -word" in captions. The driver had
+        # to rejoin fragments by hand.
+        words = [
+            Word("Our", 0.0, 0.3),
+            Word("agents", 0.3, 0.6),
+            Word("are", 0.6, 0.8),
+            Word("trained", 0.8, 1.1),
+            Word("on", 1.1, 1.3),
+            Word("a", 1.3, 1.5),
+            Word("300", 1.5, 1.7),
+            Word(",000", 1.7, 1.9),
+            Word("-word", 1.9, 2.2),
+            Word("playbook.", 2.2, 2.6),
+            Word("Updates", 2.6, 2.9),
+            Word("and", 2.9, 3.1),
+            Word("live", 3.1, 3.4),
+            Word("-ops,", 3.4, 3.8),
+            Word("too.", 3.8, 4.1),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            target = write_srt(words, 0, 4.5, Path(folder) / "clip.srt")
+            content = target.read_text(encoding="utf-8")
+        flat = " ".join(content.split())
+        self.assertIn("300,000-word", flat)
+        self.assertIn("live-ops,", flat)
+        self.assertNotIn(" -word", content)
+        self.assertNotIn(" -ops", content)
+        self.assertNotIn(" ,000", content)
+
+    def test_srt_leaves_standalone_hyphen_alone(self):
+        words = [
+            Word("Take", 0.0, 0.3),
+            Word("a", 0.3, 0.5),
+            Word("break", 0.5, 0.8),
+            Word("-", 0.8, 1.0),
+            Word("then", 1.0, 1.3),
+            Word("continue.", 1.3, 1.7),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            target = write_srt(words, 0, 2, Path(folder) / "clip.srt")
+            content = target.read_text(encoding="utf-8")
+        self.assertIn("break - then", " ".join(content.split()))
+
+    def test_srt_uses_glossary_phrase_corrections(self):
+        # RoAutomation clip #1 regression: Whisper hears the brand as
+        # "row automation" and the driver had to merge the pair by hand
+        # because apply_glossary was word-level only. The pipeline path
+        # (apply_glossary -> write_srt) now spells the brand right.
+        words = [
+            Word("So", 0.0, 0.3),
+            Word("what", 0.3, 0.5),
+            Word("is", 0.5, 0.7),
+            Word("row", 0.7, 1.0),
+            Word("automation?", 1.0, 1.4),
+        ]
+        fixed = apply_glossary(words, {"row automation": "RoAutomation"})
+        with tempfile.TemporaryDirectory() as folder:
+            target = write_srt(fixed, 0, 2, Path(folder) / "clip.srt")
+            content = target.read_text(encoding="utf-8")
+        flat = " ".join(content.split())
+        self.assertIn("RoAutomation?", flat)
+        self.assertNotIn("row automation", content.lower())
 
     def test_srt_clips_word_timing_at_clip_boundaries(self):
         words = [Word("Before", 0, 0.5), Word("inside", 0.5, 1.0), Word("After", 1.0, 1.5)]
