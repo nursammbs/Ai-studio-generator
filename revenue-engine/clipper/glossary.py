@@ -90,6 +90,20 @@ def correct_text(text: str, glossary: dict[str, str] | None = None) -> str:
     return out
 
 
+def _phrase_entries(glossary: dict[str, str]) -> list[tuple[tuple[str, ...], str]]:
+    """Multi-word glossary entries as (key words, replacement), longest first.
+
+    Longest first so "a b c" wins over "a b" when both match at a position.
+    """
+    entries = [
+        (tuple(key.lower().split()), value)
+        for key, value in glossary.items()
+        if " " in key.strip()
+    ]
+    entries.sort(key=lambda entry: -len(entry[0]))
+    return entries
+
+
 def apply_glossary(
     words: list[Word], glossary: dict[str, str] | None = None,
 ) -> list[Word]:
@@ -97,17 +111,51 @@ def apply_glossary(
 
     Also strips each word (proven fix: faster-whisper words can carry a
     leading space, which produced double spaces in captions when joined).
-    The input list is not modified.
+    Multi-word glossary entries ("row automation" -> "RoAutomation") merge
+    consecutive words into one: the merged word keeps the first word's
+    start, the last word's end and speaker, the first word's leading
+    punctuation and the last word's trailing punctuation, so "automation?"
+    still ends the sentence. Matching is case-insensitive and compares
+    punctuation-stripped words, the same rule correct_text uses for free
+    text. The input list is not modified.
     """
     g = glossary if glossary is not None else load_glossary()
+    phrases = _phrase_entries(g)
+    stripped = [word.text.strip() for word in words]
+    cores = [_split_punct(token)[1].lower() for token in stripped]
     corrected: list[Word] = []
-    for word in words:
+    index = 0
+    while index < len(words):
+        matched: tuple[int, str] | None = None
+        for key_words, replacement in phrases:
+            span = len(key_words)
+            if cores[index:index + span] == list(key_words):
+                matched = (span, replacement)
+                break
+        if matched is None:
+            word = words[index]
+            corrected.append(Word(
+                correct_word(stripped[index], g),
+                word.start,
+                word.end,
+                word.speaker,
+            ))
+            index += 1
+            continue
+        span, replacement = matched
+        first, last = words[index], words[index + span - 1]
+        lead = _split_punct(stripped[index])[0]
+        trail = _split_punct(stripped[index + span - 1])[2]
+        value = replacement
+        if _split_punct(stripped[index])[1][:1].isupper():
+            value = value[:1].upper() + value[1:]
         corrected.append(Word(
-            correct_word(word.text.strip(), g),
-            word.start,
-            word.end,
-            word.speaker,
+            lead + value + trail,
+            first.start,
+            last.end,
+            first.speaker,
         ))
+        index += span
     return corrected
 
 

@@ -58,6 +58,61 @@ class TestApplyGlossary(unittest.TestCase):
         # original list untouched
         self.assertEqual(words[0].text, " Sistik")
 
+    def test_phrase_entry_merges_consecutive_words(self):
+        # RoAutomation clip #1: Whisper hears the brand as "row automation";
+        # apply_glossary used to skip phrase entries, so the driver merged
+        # the pair by hand. The merged word keeps the first word's start,
+        # the last word's end and speaker.
+        words = [
+            Word("row", 0.0, 0.5, "Speaker 1"),
+            Word("automation", 0.5, 1.0, "Speaker 1"),
+            Word("builds", 1.0, 1.5, "Speaker 1"),
+        ]
+        out = apply_glossary(words, {"row automation": "RoAutomation"})
+        self.assertEqual([w.text for w in out], ["RoAutomation", "builds"])
+        self.assertEqual((out[0].start, out[0].end), (0.0, 1.0))
+        self.assertEqual(out[0].speaker, "Speaker 1")
+        # original list untouched
+        self.assertEqual(words[0].text, "row")
+
+    def test_phrase_entry_preserves_trailing_punctuation(self):
+        words = [
+            Word("So", 0.0, 0.3),
+            Word("what", 0.3, 0.5),
+            Word("is", 0.5, 0.7),
+            Word("row", 0.7, 1.0),
+            Word("automation?", 1.0, 1.4),
+        ]
+        out = apply_glossary(words, {"row automation": "RoAutomation"})
+        self.assertEqual(
+            [w.text for w in out], ["So", "what", "is", "RoAutomation?"]
+        )
+
+    def test_phrase_entry_matches_case_insensitively(self):
+        words = [Word("Row", 0.0, 0.5), Word("Automation", 0.5, 1.0)]
+        out = apply_glossary(words, {"row automation": "RoAutomation"})
+        self.assertEqual([w.text for w in out], ["RoAutomation"])
+
+    def test_builtin_phrase_entry_applies_at_word_level(self):
+        # DEFAULT_GLOSSARY already had "di syplin" -> "disiplin", but only
+        # correct_text (free text) honoured it; apply_glossary skipped it.
+        words = [
+            Word("di", 0.0, 0.5),
+            Word("syplin", 0.5, 1.0),
+            Word("setiap", 1.0, 1.5),
+        ]
+        out = apply_glossary(words)
+        self.assertEqual([w.text for w in out], ["disiplin", "setiap"])
+
+    def test_longest_phrase_entry_wins(self):
+        words = [
+            Word("a", 0.0, 0.5),
+            Word("b", 0.5, 1.0),
+            Word("c", 1.0, 1.5),
+        ]
+        out = apply_glossary(words, {"a b": "AB", "a b c": "ABC"})
+        self.assertEqual([w.text for w in out], ["ABC"])
+
     def test_no_match_leaves_words_untouched(self):
         words = [Word("disiplin", 0.0, 0.5), Word("setiap", 0.5, 1.0)]
         out = apply_glossary(words)

@@ -164,13 +164,21 @@ def _sentences(words: list[Word]) -> list[tuple[float, float, str]]:
 
 def suggest_candidates(
     words: list[Word], min_duration: float = 25.0, max_duration: float = 60.0,
-    max_candidates: int = 12,
+    max_candidates: int = 12, preserve_opening: bool = True,
 ) -> list[Candidate]:
     if min_duration <= 0 or max_duration <= min_duration:
         raise ValueError("Require 0 < min_duration < max_duration")
     if max_candidates <= 0:
         return []
     sentences = _sentences(words)
+    # Start of the first complete sentence: the opening hook. Short hook
+    # sentences can score below a later window on pace alone (RoAutomation
+    # clip #1: the full-range [0.00-46.88] scored 58.3 vs 59.5 for
+    # [9.18-46.88]), so without this rule the 40% overlap dedup drops the
+    # opening and the clip starts mid-sentence. A candidate starting here
+    # is never deduped away by a candidate that starts later, and at least
+    # one opening candidate is kept even when the candidate list is full.
+    opening_start = round(sentences[0][0], 3) if sentences else None
     candidates: list[Candidate] = []
 
     for left, (start, _sentence_end, _text) in enumerate(sentences):
@@ -205,9 +213,17 @@ def suggest_candidates(
     selected: list[Candidate] = []
     for candidate in candidates:
         duration = candidate.end - candidate.start
+        starts_at_opening = (
+            preserve_opening
+            and opening_start is not None
+            and candidate.start == opening_start
+        )
         duplicate = any(
             max(0.0, min(candidate.end, item.end) - max(candidate.start, item.start))
             >= 0.4 * min(duration, item.end - item.start)
+            # An opening candidate is only a duplicate of another opening
+            # candidate; a later-starting window never pushes it out.
+            and not (starts_at_opening and item.start != opening_start)
             for item in selected
         )
         if duplicate:
@@ -215,12 +231,40 @@ def suggest_candidates(
         selected.append(candidate)
         if len(selected) >= max_candidates:
             break
+    if (
+        preserve_opening
+        and opening_start is not None
+        and candidates
+        and not any(item.start == opening_start for item in selected)
+    ):
+        opening = [item for item in candidates if item.start == opening_start]
+        if opening:
+            best_opening = min(opening, key=lambda item: (-item.score, item.start))
+            if len(selected) >= max_candidates:
+                # Make room by dropping the lowest-scoring non-opening pick.
+                drop = min(
+                    (item for item in selected if item.start != opening_start),
+                    key=lambda item: (item.score, -item.start),
+                    default=None,
+                )
+                if drop is not None:
+                    selected.remove(drop)
+            selected.append(best_opening)
     return sorted(selected, key=lambda candidate: candidate.start)
 
 
 def _normalize_punctuation_spacing(text: str) -> str:
-    """Attach punctuation to the preceding token for clean transcript and SRT output."""
-    return re.sub(r"\s+([,.;:!?])", r"\1", text).strip()
+    """Attach punctuation to the preceding token for clean transcript and SRT output.
+
+    faster-whisper also splits numbers and hyphenated compounds into word
+    tokens ("300 ,000 -word", "live -ops"), so a hyphen that starts a word
+    fragment is attached the same way. A standalone hyphen (dash or list
+    marker, followed by a space) is left alone. Applied to SRT cue text via
+    _wrap_caption, not only to transcript excerpts.
+    """
+    text = re.sub(r"\s+([,.;:!?])", r"\1", text)
+    text = re.sub(r"\s+(-(?=\w))", r"\1", text)
+    return text.strip()
 
 
 def transcript_excerpt(words: Iterable[Word], start: float, end: float) -> str:
