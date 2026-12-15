@@ -31,6 +31,15 @@ The app does not automatically upload videos. Source summaries and image-license
 
 [Personal AI Workbench](personal-ai-agent/README.md) is a bounded local assistant connected to Ollama. Its tools are deliberately allowlisted; it does not execute arbitrary shell commands or publish content automatically.
 
+### Local Clipper
+
+[Local Clipper](revenue-engine/README.md) turns authorized long-form video
+into reviewed vertical clips locally: faster-whisper transcription,
+sentence-complete clip suggestions, burned-in captions with optional
+word-by-word karaoke highlighting, and export presets for Full HD
+1080x1920 or Reels/Shorts 720x1280 with a caption safe-zone. Developed
+together with Muse, TINA's AI assistant.
+
 ## Integration assessment
 
 See [the open-source integration assessment](integrations/OPEN_SOURCE_INTEGRATION_ASSESSMENT.md) for the review of OpenCode, VoiceStudio, OpenSEO, OpenMausBot, and Replica, including why only VoiceStudio is currently wired into the video workflow.
